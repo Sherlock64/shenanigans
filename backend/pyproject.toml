@@ -18,16 +18,11 @@ dependencies = [
 shenanigans = "shenanigans:main"
 
 [build-system]
-requires = ["uv_build>=0.13.5,<0.14.0"]
-build-backend = "uv_build"
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
 
-[dependency-groups]
-dev = [
-    "anyio>=4.16.0",
-    "pytest>=9.2.0",
-    "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.8",
-]
+[tool.setuptools.package-data]
+shenanigans = ["static/**"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
