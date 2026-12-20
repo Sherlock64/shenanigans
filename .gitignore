@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# shenanigans
+backend/src/shenanigans/static/
+node_modules/
+frontend/dist/
+.venv/
