@@ -227,3 +227,4 @@ backend/src/shenanigans/static/
 node_modules/
 frontend/dist/
 .venv/
+!frontend/src/lib/
