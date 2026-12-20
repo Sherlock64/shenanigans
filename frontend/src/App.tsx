@@ -76,6 +76,7 @@ export default function App() {
   )
 
   const current = channels.find((c) => c.name === active)
+  const names = useMemo(() => people.map((p) => p.name), [people])
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages])
   const title = current ? (current.kind === 'dm' ? dmLabel(current, me?.name ?? '') : current.name) : ''
 
@@ -146,7 +147,7 @@ export default function App() {
         </div>
         {current ? (
           <>
-            <MessageList messages={messages} byId={byId} />
+            <MessageList messages={messages} byId={byId} names={names} />
             <Composer
               key={current.name}
               placeholder={`Message ${current.kind === 'dm' ? title : '#' + current.name}`}

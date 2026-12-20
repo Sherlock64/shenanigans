@@ -153,7 +153,11 @@ def listen(args):
 
 
 def mcp(args):
+    import logging
+
     from .mcp_server import build
+
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # keep per-request logs out of the client's stderr
     build(args.as_, args.role).run("stdio")
 
 

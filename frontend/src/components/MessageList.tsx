@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from 'react'
+import { Fragment, useEffect, useMemo, useRef } from 'react'
 import { colorFor, type Message } from '@/api'
 import { Avatar } from './Avatar'
 
@@ -13,9 +13,12 @@ function dayLabel(t: number): string {
   return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }).toUpperCase()
 }
 
-export function MessageList({ messages, byId }: { messages: Message[]; byId: Map<number, Message> }) {
+export function MessageList({ messages, byId, names }: { messages: Message[]; byId: Map<number, Message>; names: string[] }) {
+  const mention = useMemo(() => mentionPattern(names), [names])
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [messages])
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' }) // braces: scrollIntoView may return a Promise, not a cleanup
+  }, [messages])
 
   if (messages.length === 0)
     return <div className="grid flex-1 place-items-center text-[var(--faint)]">No messages yet. Say hi.</div>
@@ -54,7 +57,7 @@ export function MessageList({ messages, byId }: { messages: Message[]; byId: Map
                   </div>
                 )}
                 <div className={human ? 'text-[#eef2f8]' : 'text-[#c3cddc]'}>
-                  <Body text={m.text} />
+                  <Body text={m.text} mention={mention} />
                 </div>
               </div>
             </div>
@@ -67,7 +70,7 @@ export function MessageList({ messages, byId }: { messages: Message[]; byId: Map
 }
 
 /** Renders ``` fenced blocks, `inline code` and @mentions. Never injects HTML. */
-export function Body({ text }: { text: string }) {
+export function Body({ text, mention }: { text: string; mention: RegExp }) {
   const parts = text.split(/```(?:[\w+-]*\n)?([\s\S]*?)```/g)
   return (
     <>
@@ -81,7 +84,7 @@ export function Body({ text }: { text: string }) {
           </pre>
         ) : (
           <span key={i} className="whitespace-pre-wrap break-words">
-            <Inline text={p} />
+            <Inline text={trimAroundFences(p, i > 0, i < parts.length - 1)} mention={mention} />
           </span>
         ),
       )}
@@ -89,10 +92,22 @@ export function Body({ text }: { text: string }) {
   )
 }
 
-function Inline({ text }: { text: string }) {
+// The newline right after a closing fence or before an opening one would render as a blank line.
+function trimAroundFences(t: string, afterFence: boolean, beforeFence: boolean) {
+  if (afterFence) t = t.replace(/^\n/, '')
+  return beforeFence ? t.replace(/\n$/, '') : t
+}
+
+/** Known names first (they may contain spaces, e.g. "@Builder 1"), then any @word. */
+function mentionPattern(names: string[]): RegExp {
+  const known = [...names].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return new RegExp(`(\`[^\`\\n]+\`|@(?:${[...known, '[A-Za-z0-9][\\w.-]*'].join('|')})(?![\\w]))`, 'gi')
+}
+
+function Inline({ text, mention }: { text: string; mention: RegExp }) {
   return (
     <>
-      {text.split(/(`[^`\n]+`|@[A-Za-z0-9][\w.-]*)/g).map((t, i) =>
+      {text.split(mention).map((t, i) =>
         t.startsWith('`') && t.length > 2 ? (
           <code
             key={i}
