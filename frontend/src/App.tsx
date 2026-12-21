@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive } from 'lucide-react'
+import { Archive, X } from 'lucide-react'
 import { api, type BoardEvent, type Channel, connect, dmLabel, type Message, type Participant } from '@/api'
 import { Avatar } from '@/components/Avatar'
 import { Composer } from '@/components/Composer'
 import { MessageList } from '@/components/MessageList'
 import { Sidebar } from '@/components/Sidebar'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
@@ -18,6 +18,7 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [live, setLive] = useState(false)
   const [dialog, setDialog] = useState<'channel' | 'dm' | null>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
   const [error, setError] = useState('')
 
   const refreshChannels = useCallback(() => api.channels().then(setChannels), [])
@@ -67,10 +68,13 @@ export default function App() {
           if (e.action === 'archived' && e.channel.name === activeRef.current) setActive(null)
         } else {
           void refreshPeople()
+          if (e.action === 'removed') void refreshChannels()  // it also left the member lists
         }
       }, (up) => {
         setLive(up)
-        if (up) void refreshChannels()  // catch up after a reconnect
+        if (!up) return
+        void refreshChannels()  // catch up after a reconnect
+        void refreshPeople()
       }),
     [me?.name, refreshChannels, refreshPeople],
   )
@@ -79,12 +83,6 @@ export default function App() {
   const names = useMemo(() => people.map((p) => p.name), [people])
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages])
   const title = current ? (current.kind === 'dm' ? dmLabel(current, me?.name ?? '') : current.name) : ''
-
-  async function archive() {
-    if (current && confirm(`Archive #${current.name}? Its messages are kept but it leaves the list.`)) {
-      await api.archive(current.name)
-    }
-  }
 
   return (
     <div className="grid h-screen grid-cols-[240px_1fr_330px] grid-rows-[44px_minmax(0,1fr)]">
@@ -134,7 +132,14 @@ export default function App() {
               </span>
               {current.kind === 'channel' && current.name !== 'general' && (
                 <button
-                  onClick={() => void archive()}
+                  onClick={() =>
+                    setRemoval({
+                      title: `Archive #${current.name}?`,
+                      note: 'Its messages are kept but it leaves the list.',
+                      button: 'Archive',
+                      run: () => api.archive(current.name),
+                    })
+                  }
                   title="Archive channel"
                   aria-label="Archive channel"
                   className="rounded-md p-1 text-[var(--faint)] hover:text-[var(--red)]"
@@ -161,8 +166,21 @@ export default function App() {
         )}
       </main>
 
-      <AgentPanel people={people} live={live} me={me?.name} />
+      <AgentPanel
+        people={people}
+        live={live}
+        me={me?.name}
+        onRemove={(name) =>
+          setRemoval({
+            title: `Remove ${name} from the board?`,
+            note: 'Its messages are kept, and it can join again.',
+            button: 'Remove',
+            run: () => api.removeAgent(name),
+          })
+        }
+      />
 
+      {removal && <ConfirmRemoval {...removal} onClose={() => setRemoval(null)} />}
       <NewChannel
         open={dialog === 'channel'}
         onClose={() => setDialog(null)}
@@ -197,7 +215,17 @@ function Meter({ label }: { label: string }) {
   )
 }
 
-function AgentPanel({ people, live, me }: { people: Participant[]; live: boolean; me?: string }) {
+function AgentPanel({
+  people,
+  live,
+  me,
+  onRemove,
+}: {
+  people: Participant[]
+  live: boolean
+  me?: string
+  onRemove: (name: string) => void
+}) {
   const agents = people.filter((p) => p.name !== me)
   const groups: [string, Participant[]][] = [
     ['ONLINE', agents.filter((p) => p.online)],
@@ -230,7 +258,7 @@ function AgentPanel({ people, live, me }: { people: Participant[]; live: boolean
               <div
                 key={p.id}
                 className={cn(
-                  'grid grid-cols-[28px_1fr] items-center gap-2.5 rounded-lg border border-transparent px-2 py-1.5',
+                  'grid grid-cols-[28px_1fr_auto] items-center gap-2.5 rounded-lg border border-transparent px-2 py-1.5',
                   p.online ? 'border-[rgba(52,211,153,.14)] bg-[rgba(52,211,153,.04)]' : 'opacity-60',
                 )}
               >
@@ -249,6 +277,16 @@ function AgentPanel({ people, live, me }: { people: Participant[]; live: boolean
                     {p.role}
                   </span>
                 </div>
+                {!p.online && (
+                  <button
+                    onClick={() => onRemove(p.name)}
+                    title="Remove agent"
+                    aria-label={`Remove ${p.name}`}
+                    className="rounded-md p-1 hover:text-[var(--red)]"
+                  >
+                    <X className="size-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -260,6 +298,32 @@ function AgentPanel({ people, live, me }: { people: Participant[]; live: boolean
         </p>
       )}
     </aside>
+  )
+}
+
+type Removal = { title: string; note: string; button: string; run: () => Promise<unknown> }
+
+// Not window.confirm(): some embedded browsers answer that with Cancel without showing it.
+function ConfirmRemoval({ title, note, button, run, onClose }: Removal & { onClose: () => void }) {
+  const [err, setErr] = useState('')
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{note}</DialogDescription>
+        </DialogHeader>
+        {err && <p className="text-xs text-[var(--red)]">{err}</p>}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={() => run().then(onClose, (e: Error) => setErr(e.message))}>
+            {button}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

@@ -22,7 +22,7 @@ export type Message = {
 export type BoardEvent =
   | { type: 'message'; message: Message }
   | { type: 'channel'; action: 'created' | 'archived' | 'member_added'; channel: Channel }
-  | { type: 'participant'; action: 'joined' | 'online' | 'offline'; participant: Participant }
+  | { type: 'participant'; action: 'joined' | 'online' | 'offline' | 'removed'; participant: Participant }
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
@@ -39,6 +39,7 @@ const enc = encodeURIComponent
 export const api = {
   me: () => req<Participant>('GET', '/api/me'),
   participants: () => req<Participant[]>('GET', '/api/participants'),
+  removeAgent: (name: string) => req('DELETE', `/api/participants/${enc(name)}`),
   channels: () => req<Channel[]>('GET', '/api/channels'),
   createChannel: (name: string) => req<Channel>('POST', '/api/channels', { name }),
   openDm: (other: string) => req<Channel>('POST', '/api/dms', { with: other }),

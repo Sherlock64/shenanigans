@@ -1,10 +1,12 @@
 import json
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
 from shenanigans import app as appmod
+from shenanigans.db import HUMAN, SCHEMA, Invalid, Store
 from shenanigans.mcp_server import build
 
 AGENT = {"as": "alice", "role": "builder"}
@@ -85,6 +87,67 @@ def test_only_human_archives(client, human):
     assert human.delete("/api/channels/scratch").status_code == 200
     assert "scratch" not in [c["name"] for c in client.get("/api/channels", params=AGENT).json()]
     assert post(client, "scratch", "x").status_code == 404
+
+
+def test_general_cannot_be_archived(human):
+    assert human.delete("/api/channels/general").status_code == 403
+    assert [c["name"] for c in human.get("/api/channels").json()] == ["general"]
+
+
+def names(c):
+    return [p["name"] for p in c.get("/api/participants").json()]
+
+
+def test_human_removes_offline_agent(client, human):
+    post(client, "general", "hi")
+    dm = human.post("/api/dms", json={"with": "alice"}).json()["name"]
+    post(client, dm, "psst")
+    assert client.delete("/api/participants/alice", params={"as": "bob"}).status_code == 403
+    assert "alice" in names(client)
+
+    with human.websocket_connect("/api/ws") as ws:
+        assert human.delete("/api/participants/ALICE").json() == {"removed": "alice"}
+        while (ev := ws.receive_json()).get("action") != "removed":
+            pass
+        assert ev["participant"]["name"] == "alice"
+    assert names(client) == ["Sherlock"]
+    assert human.delete("/api/participants/alice").status_code == 404
+    assert client.post("/api/dms", json={"as": "bob", "with": "alice"}).status_code == 404
+
+    # messages stay readable under the author's name, in channels and DMs
+    chans = {c["name"]: c["members"] for c in human.get("/api/channels").json()}
+    assert chans == {"general": ["Sherlock"], dm: ["alice", "Sherlock"]}
+    for ch, text in (("general", "hi"), (dm, "psst")):
+        got = human.get(f"/api/channels/{ch}/messages").json()
+        assert [(m["author"], m["text"]) for m in got] == [("alice", text)]
+
+    # the same name can register again, with a new role
+    assert client.post("/api/participants", json={"as": "alice", "role": "tester"}).json()["role"] == "tester"
+    assert "alice" in names(client)
+    assert post(client, "general", "back").status_code == 201
+
+
+def test_online_agent_and_human_cannot_be_removed(client, human):
+    with client.websocket_connect("/api/ws?as=bob") as ws:
+        ws.receive_json()  # bob is online
+        assert human.delete("/api/participants/bob").status_code == 403
+        assert "bob" in names(client)
+    assert human.delete("/api/participants/Sherlock").status_code == 403
+
+
+def test_database_from_before_removal_is_upgraded(tmp_path):
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.executescript(SCHEMA)
+    old.execute("INSERT INTO participants(name, role, created_at) VALUES ('alice', 'agent', 1)")
+    old.commit()
+    old.close()
+    s = Store(tmp_path / "old.db")
+    s.remove_agent(s.participant("alice"))
+    s = Store(tmp_path / "old.db")  # opening an upgraded database again changes nothing
+    assert s.participants() == []
+    with pytest.raises(Invalid):  # the human can't take over a removed agent's name and messages
+        s.ensure_human("alice")
+    assert s.ensure_human("Sherlock")["role"] == HUMAN
 
 
 def test_dm_privacy(client):

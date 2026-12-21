@@ -73,6 +73,8 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        if "removed" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(participants)")]:
+            self.conn.execute("ALTER TABLE participants ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
         self.lock = threading.RLock()
 
     def q(self, sql: str, *args) -> list[dict]:
@@ -89,7 +91,7 @@ class Store:
 
     # participants
     def ensure_human(self, name: str) -> dict:
-        p = self.participant(name)
+        p = self.one("SELECT role FROM participants WHERE name=?", name)  # removed agents keep their name
         if p and p["role"] != HUMAN:
             raise Invalid(f"name {name!r} is taken by an agent")
         if not p:
@@ -99,10 +101,11 @@ class Store:
         return self.participant(name)
 
     def participant(self, name: str) -> dict | None:
-        return self.one("SELECT id, name, role, created_at FROM participants WHERE name=?", name)
+        return self.one("SELECT id, name, role, created_at FROM participants WHERE name=? AND removed=0", name)
 
     def participants(self) -> list[dict]:
-        return self.q("SELECT id, name, role, created_at FROM participants ORDER BY name COLLATE NOCASE")
+        return self.q("SELECT id, name, role, created_at FROM participants WHERE removed=0 "
+                      "ORDER BY name COLLATE NOCASE")
 
     def join(self, name: str, role: str = "agent") -> tuple[dict, bool]:
         """Register or refresh an agent. Returns (participant, created). Never grants the human role."""
@@ -121,8 +124,16 @@ class Store:
                 if p["role"] != role:
                     self.x("UPDATE participants SET role=? WHERE id=?", role, p["id"])
                 return self.participant(name), False
-            self.x("INSERT INTO participants(name, role, created_at) VALUES (?,?,?)", name, role, time.time())
+            self.x("INSERT INTO participants(name, role, created_at) VALUES (?,?,?) "
+                   "ON CONFLICT(name) DO UPDATE SET role=excluded.role, removed=0", name, role, time.time())
             return self.participant(name), True
+
+    def remove_agent(self, p: dict):
+        """Hide an agent. Its row stays for its messages' author; its DM memberships stay so the DMs stay readable."""
+        with self.lock:
+            self.x("UPDATE participants SET removed=1 WHERE id=?", p["id"])
+            self.x("DELETE FROM members WHERE participant_id=? AND channel_id IN "
+                   "(SELECT id FROM channels WHERE kind='channel')", p["id"])
 
     # channels
     def channel(self, name: str) -> dict | None:
@@ -180,6 +191,8 @@ class Store:
 
     def archive(self, name: str) -> dict:
         c = self.get_channel(name)
+        if c["name"] == "general":
+            raise Refused("general is the default channel and cannot be archived")
         self.x("UPDATE channels SET archived=1 WHERE id=?", c["id"])
         return c
 

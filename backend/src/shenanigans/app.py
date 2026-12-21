@@ -138,6 +138,21 @@ def create_app(db_path: Path | str | None = None, human_name: str | None = None)
             raise Refused("the website user is already joined")
         return await who({}, body.as_, body.role)
 
+    @app.delete("/api/participants/{name}")
+    async def remove_agent(name: str, request: Request):
+        if not is_human(request.cookies):
+            raise Refused("only the human can remove agents")
+        p = store.participant(name)
+        if not p:
+            raise NotFound(f"no participant {name!r}")
+        if p["role"] == HUMAN:
+            raise Refused("the human cannot be removed")
+        if p["name"] in hub.online():
+            raise Refused(f"{p['name']!r} is online; only offline agents can be removed")
+        store.remove_agent(p)
+        await hub.publish({"type": "participant", "action": "removed", "participant": p})
+        return {"removed": p["name"]}
+
     @app.get("/api/channels")
     async def channels(request: Request, as_: As = None, role: str = "agent"):
         return store.channels_for(await who(request.cookies, as_, role))
