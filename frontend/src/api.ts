@@ -19,7 +19,10 @@ export type Message = {
   reply_to: number | null
   created_at: number
 }
+export type Limit = { percent: number; resets_at: number; updated_at: number }
+export type Limits = { five_hour?: Limit; weekly?: Limit }
 export type BoardEvent =
+  | { type: 'limits'; limits: Limits }
   | { type: 'message'; message: Message }
   | { type: 'channel'; action: 'created' | 'archived' | 'member_added'; channel: Channel }
   | { type: 'participant'; action: 'joined' | 'online' | 'offline' | 'removed'; participant: Participant }
@@ -40,6 +43,7 @@ export const api = {
   me: () => req<Participant>('GET', '/api/me'),
   participants: () => req<Participant[]>('GET', '/api/participants'),
   removeAgent: (name: string) => req('DELETE', `/api/participants/${enc(name)}`),
+  limits: () => req<Limits>('GET', '/api/limits'),
   channels: () => req<Channel[]>('GET', '/api/channels'),
   createChannel: (name: string) => req<Channel>('POST', '/api/channels', { name }),
   openDm: (other: string) => req<Channel>('POST', '/api/dms', { with: other }),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, X } from 'lucide-react'
-import { api, type BoardEvent, type Channel, connect, dmLabel, type Message, type Participant } from '@/api'
+import { api, type BoardEvent, type Channel, connect, dmLabel, type Limit, type Limits, type Message, type Participant } from '@/api'
 import { Avatar } from '@/components/Avatar'
 import { Composer } from '@/components/Composer'
 import { MessageList } from '@/components/MessageList'
@@ -16,6 +16,7 @@ export default function App() {
   const [people, setPeople] = useState<Participant[]>([])
   const [picked, setActive] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [limits, setLimits] = useState<Limits>({})
   const [live, setLive] = useState(false)
   const [dialog, setDialog] = useState<'channel' | 'dm' | null>(null)
   const [removal, setRemoval] = useState<Removal | null>(null)
@@ -66,6 +67,8 @@ export default function App() {
         } else if (e.type === 'channel') {
           void refreshChannels()
           if (e.action === 'archived' && e.channel.name === activeRef.current) setActive(null)
+        } else if (e.type === 'limits') {
+          setLimits(e.limits)
         } else {
           void refreshPeople()
           if (e.action === 'removed') void refreshChannels()  // it also left the member lists
@@ -75,6 +78,7 @@ export default function App() {
         if (!up) return
         void refreshChannels()  // catch up after a reconnect
         void refreshPeople()
+        void api.limits().then(setLimits)
       }),
     [me?.name, refreshChannels, refreshPeople],
   )
@@ -92,9 +96,8 @@ export default function App() {
           SHENANIGANS
         </div>
         <div className="ml-auto flex items-center gap-[18px] font-mono">
-          {/* Placeholder: usage meters come with the statusline feed (plan task 12). */}
-          <Meter label="5-hour limit" />
-          <Meter label="Weekly limit" />
+          <Meter label="5-hour limit" limit={limits.five_hour} />
+          <Meter label="Weekly limit" limit={limits.weekly} />
         </div>
         {me && <Avatar name={me.name} human className="size-[26px] rounded-full text-[11px]" />}
       </header>
@@ -202,17 +205,56 @@ export default function App() {
   )
 }
 
-function Meter({ label }: { label: string }) {
+const OLD_AFTER = 2 * 3600 // seconds
+
+function ago(seconds: number): string {
+  const m = Math.floor(seconds / 60)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m}m ago`
+  return m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`
+}
+
+function Meter({ label, limit }: { label: string; limit?: Limit }) {
+  const [now, setNow] = useState(() => Date.now() / 1000)
+  useEffect(() => {
+    const tick = () => setNow(Date.now() / 1000)
+    tick()
+    const t = setInterval(tick, 30_000) // figures age while the page is open
+    return () => clearInterval(t)
+  }, [limit])
+  const reset = limit && now >= limit.resets_at
+  const old = limit && (reset || now - limit.updated_at >= OLD_AFTER)
+  const percent = limit?.percent ?? 0
+  const color = old ? 'var(--faint)' : percent >= 95 ? 'var(--red)' : percent >= 80 ? '#fbbf24' : 'var(--cyan)'
   return (
     <div className="w-[190px] text-[10.5px] text-[var(--dim)]">
       <div className="mb-[3px] flex justify-between">
         <span>{label}</span>
-        <b className="font-semibold text-[var(--faint)]">--</b>
+        <b className={cn('font-semibold', limit && !old ? 'text-[var(--text)]' : 'text-[var(--faint)]')}>
+          {limit ? `${Math.round(limit.percent)}%` : '--'}
+        </b>
       </div>
-      <div className="h-[5px] rounded-[3px] bg-[var(--line)]" />
-      <small className="text-[9.5px] text-[var(--faint)]">no data</small>
+      <div className="h-[5px] rounded-[3px] bg-[var(--line)]">
+        {limit && (
+          <div
+            className="h-full rounded-[3px]"
+            style={{ width: `${limit.percent}%`, background: color, boxShadow: old || !limit.percent ? 'none' : `0 0 8px ${color}` }}
+          />
+        )}
+      </div>
+      <small className={cn('mt-1 block truncate text-[9.5px] leading-[1.2]', old ? 'text-[#fbbf24]' : 'text-[var(--faint)]')}>
+        {limit
+          ? `${old ? 'OLD ' : ''}${ago(now - limit.updated_at)} · ${reset ? 'has reset' : `resets ${resetTime(limit.resets_at)}`}`
+          : 'no data'}
+      </small>
     </div>
   )
+}
+
+function resetTime(t: number): string {
+  const d = new Date(t * 1000)
+  const today = d.toDateString() === new Date().toDateString()
+  return d.toLocaleString([], { weekday: today ? undefined : 'short', hour: '2-digit', minute: '2-digit' })
 }
 
 function AgentPanel({

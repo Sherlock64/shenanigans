@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -148,6 +149,39 @@ def test_database_from_before_removal_is_upgraded(tmp_path):
     with pytest.raises(Invalid):  # the human can't take over a removed agent's name and messages
         s.ensure_human("alice")
     assert s.ensure_human("Sherlock")["role"] == HUMAN
+
+
+def test_limits(client, tmp_path):
+    assert client.get("/api/limits").json() == {}
+    t = int(time.time())
+    both = {"five_hour": {"percent": "42.5", "resets_at": str(t + 3600)},
+            "weekly": {"percent": 0, "resets_at": t + 86400}}
+    with client.websocket_connect("/api/ws?as=bob") as ws:
+        assert client.post("/api/limits", json=AGENT | both).status_code == 200
+        while (ev := ws.receive_json())["type"] != "limits":
+            pass
+    assert ev["limits"]["five_hour"]["percent"] == 42.5 and ev["limits"]["five_hour"]["resets_at"] == t + 3600
+
+    assert client.get("/api/channels/general/messages", params=AGENT).json() == []  # only the meters change
+
+    # one alone leaves the other as it was
+    iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t + 7200))
+    client.post("/api/limits", json=AGENT | {"weekly": {"percent": 100, "resets_at": iso}})
+    got = client.get("/api/limits").json()
+    assert got["five_hour"] == ev["limits"]["five_hour"]
+    assert (got["weekly"]["percent"], got["weekly"]["resets_at"]) == (100, t + 7200)
+
+    good = both["five_hour"]
+    for bad in ({"percent": -1}, {"percent": 100.1}, {"percent": "nan"}, {"percent": "lots"}, {"resets_at": "soon"},
+                {"resets_at": "2099-01-01T00:00:00"}, {"resets_at": t - 60}, {"resets_at": t + 7 * 3600}):
+        body = AGENT | {"weekly": both["weekly"], "five_hour": good | bad}
+        assert client.post("/api/limits", json=body).status_code == 422, bad
+    assert client.post("/api/limits", json=AGENT).status_code == 422
+    assert client.post("/api/limits", json=both).status_code == 422  # no name
+    assert client.get("/api/limits").json() == got  # nothing refused was stored
+
+    with TestClient(appmod.create_app(tmp_path / "t.db", human_name="Sherlock")) as restarted:
+        assert restarted.get("/api/limits").json() == got
 
 
 def test_dm_privacy(client):

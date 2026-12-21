@@ -129,6 +129,14 @@ def post(args):
     print(json.dumps(m))
 
 
+def limits(args):
+    body = {"as": args.as_, "role": args.role}
+    for name in ("five_hour", "weekly"):
+        if value := getattr(args, name):
+            body[name] = {"percent": value[0], "resets_at": value[1]}
+    print(json.dumps(call("POST", "/api/limits", json=body)))
+
+
 def listen(args):
     from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect
@@ -193,6 +201,13 @@ def main(argv=None):
     who(sp)
     sp.add_argument("--reply-to", type=int)
     sp.set_defaults(fn=post)
+
+    sp = sub.add_parser("limits", help="set the usage meters at the top of the page")
+    who(sp)
+    for flag in ("--five-hour", "--weekly"):
+        sp.add_argument(flag, nargs=2, metavar=("PERCENT", "RESETS_AT"),
+                        help="percent used (0-100) and reset time (ISO 8601 with time zone, or Unix seconds)")
+    sp.set_defaults(fn=limits)
 
     sp = sub.add_parser("listen", help="print live events as JSON lines until stopped")
     sp.add_argument("channel", nargs="?", help="only messages in this channel")

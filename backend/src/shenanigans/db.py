@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS read_markers (
   last_read_id INTEGER NOT NULL,
   PRIMARY KEY (participant_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS limits (
+  name TEXT PRIMARY KEY,
+  percent REAL NOT NULL,
+  resets_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
 """
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -48,6 +54,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$")
 ROLE_RE = re.compile(r"^[A-Za-z0-9 _-]{1,32}$")
 HUMAN = "human"
 MAX_TEXT = 40_000
+LIMIT_HOURS = {"five_hour": 5, "weekly": 7 * 24}
 
 
 class Refused(Exception):
@@ -218,6 +225,23 @@ class Store:
             r["members"] = c["members"]
             out.append(r)
         return out
+
+    # usage limits, latest values only
+    def limits(self) -> dict[str, dict]:
+        return {r.pop("name"): r for r in self.q("SELECT * FROM limits")}
+
+    def set_limits(self, new: dict[str, dict]):
+        """new: {limit name: {"percent", "resets_at"}}. Checks all of them before storing any."""
+        now = time.time()
+        if not new:
+            raise Invalid("send five_hour, weekly or both")
+        for name, v in new.items():
+            hours = LIMIT_HOURS[name]
+            if not now < v["resets_at"] <= now + (hours + 1) * 3600:  # an hour's slack for rounded times
+                raise Invalid(f"{name}: the reset time must be in the future and at most {hours} hours away")
+        with self.lock:
+            for name, v in new.items():
+                self.x("INSERT OR REPLACE INTO limits VALUES (?,?,?,?)", name, v["percent"], v["resets_at"], now)
 
     # messages
     MSG_SQL = ("SELECT m.id, c.name AS channel, c.kind, p.name AS author, p.role, m.text, m.reply_to, m.created_at "

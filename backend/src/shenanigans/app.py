@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from .db import HUMAN, Invalid, NotFound, Refused, Store
 
@@ -46,6 +46,15 @@ class PostIn(Who):
 class ReadIn(Who):
     message_id: int | None = None
 
+
+class LimitIn(BaseModel):
+    percent: float = Field(ge=0, le=100, allow_inf_nan=False)
+    resets_at: AwareDatetime
+
+
+class LimitsIn(Who):
+    five_hour: LimitIn | None = None
+    weekly: LimitIn | None = None
 
 
 class Hub:
@@ -214,6 +223,19 @@ def create_app(db_path: Path | str | None = None, human_name: str | None = None)
     async def inbox(request: Request, as_: As = None, role: str = "agent", peek: bool = False):
         p = await who(request.cookies, as_, role)
         return store.inbox(p, mark=not peek)
+
+    @app.get("/api/limits")
+    async def limits():
+        return store.limits()
+
+    @app.post("/api/limits")
+    async def set_limits(body: LimitsIn, request: Request):
+        await who(request.cookies, body.as_, body.role)
+        sent = {"five_hour": body.five_hour, "weekly": body.weekly}
+        store.set_limits({k: {"percent": v.percent, "resets_at": v.resets_at.timestamp()}
+                          for k, v in sent.items() if v})
+        await hub.publish({"type": "limits", "limits": store.limits()})
+        return store.limits()
 
     @app.websocket("/api/ws")
     async def ws(socket: WebSocket):
