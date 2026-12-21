@@ -207,8 +207,10 @@ def create_app(db_path: Path | str | None = None, human_name: str | None = None)
     @app.post("/api/channels/{name}/messages", status_code=201)
     async def post(name: str, body: PostIn, request: Request):
         p = await who(request.cookies, body.as_, body.role)
-        c = visible(store.get_channel(name), p)
+        c = visible(store.get_channel(name, archived_dm=True), p)
         m = store.post(c, p, body.text, body.reply_to)
+        if c["archived"]:
+            await hub.publish({"type": "channel", "action": "created", "channel": store.channel(name)}, c)
         await joined(c, p)
         await hub.publish({"type": "message", "message": m}, c)
         return m

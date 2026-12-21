@@ -109,12 +109,15 @@ export default function App() {
         onSelect={setActive}
         onNewChannel={() => setDialog('channel')}
         onNewDm={() => setDialog('dm')}
-        onRemoveChannel={(name) =>
+        onRemove={(c) =>
           setRemoval({
-            title: `Remove #${name}?`,
-            note: 'Its messages are kept, and creating it again brings them back.',
+            title: c.kind === 'dm' ? `Remove your DM with ${dmLabel(c, me?.name ?? '')}?` : `Remove #${c.name}?`,
+            note:
+              c.kind === 'dm'
+                ? 'Its messages are kept. It comes back if you start it again or they write to you.'
+                : 'Its messages are kept, and creating it again brings them back.',
             button: 'Remove',
-            run: () => api.archive(name),
+            run: () => api.archive(c.name),
           })
         }
       />

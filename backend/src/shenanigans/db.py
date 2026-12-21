@@ -151,9 +151,9 @@ class Store:
                 "WHERE m.channel_id=? ORDER BY p.name COLLATE NOCASE", c["id"])]
         return c
 
-    def get_channel(self, name: str) -> dict:
+    def get_channel(self, name: str, archived_dm: bool = False) -> dict:
         c = self.channel(name)
-        if not c or c["archived"]:
+        if not c or (c["archived"] and not (archived_dm and c["kind"] == "dm")):
             raise NotFound(f"no channel {name!r}")
         return c
 
@@ -182,8 +182,11 @@ class Store:
         name = dm_name(a["name"], b["name"])
         with self.lock:
             c = self.channel(name)
-            if c:
+            if c and not c["archived"]:
                 return c, False
+            if c:  # reopen an archived DM
+                self.x("UPDATE channels SET archived=0 WHERE id=?", c["id"])
+                return self.channel(name), True
             self.x("INSERT INTO channels(name, kind, created_at) VALUES (?, 'dm', ?)", name, time.time())
             c = self.channel(name)
             self.add_member(c, a)
@@ -261,6 +264,8 @@ class Store:
             mid = self.x("INSERT INTO messages(channel_id, author_id, text, reply_to, created_at) VALUES (?,?,?,?,?)",
                          channel["id"], author["id"], text, reply_to, time.time())
             self.mark_read(channel, author, mid)
+            if channel["archived"]:  # a new message brings an archived DM back
+                self.x("UPDATE channels SET archived=0 WHERE id=?", channel["id"])
             return self.message(mid)
 
     def message(self, mid: int) -> dict | None:

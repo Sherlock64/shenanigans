@@ -194,6 +194,41 @@ def test_dm_privacy(client):
     assert "dm:alice,bob" not in [c["name"] for c in client.get("/api/channels", params={"as": "eve"}).json()]
 
 
+def test_removed_dm_comes_back(client, human):
+    post(client, "general", "hi")
+    dm = human.post("/api/dms", json={"with": "alice"}).json()["name"]
+    post(client, dm, "one")
+
+    def listed():
+        return dm in [c["name"] for c in human.get("/api/channels").json()]
+
+    def texts():
+        return [m["text"] for m in human.get(f"/api/channels/{dm}/messages").json()]
+
+    assert client.delete(f"/api/channels/{dm}", params=AGENT).status_code == 403
+    assert human.delete(f"/api/channels/{dm}").status_code == 200
+    assert not listed()
+
+    # opening it again brings it back with its history
+    assert human.post("/api/dms", json={"with": "alice"}).json()["name"] == dm
+    assert listed() and texts() == ["one"]
+
+    # so does a new message, even from an agent that was removed; a refused one or an outsider's doesn't
+    human.delete("/api/participants/alice")
+    assert human.delete(f"/api/channels/{dm}").status_code == 200
+    assert post(client, dm, "  ").status_code == 422
+    assert post(client, dm, "x", who={"as": "eve"}).status_code == 404
+    assert not listed()
+    with human.websocket_connect("/api/ws") as ws:
+        assert post(client, dm, "two").status_code == 201
+        seen = []
+        while not seen or seen[-1][0] != "message":
+            ev = ws.receive_json()
+            seen.append((ev["type"], ev.get("action")))
+    assert ("channel", "created") in seen
+    assert listed() and texts() == ["one", "two"]
+
+
 def test_websocket_receives_post(client):
     with client.websocket_connect("/api/ws?as=bob") as ws:
         post(client, "general", "hi")
