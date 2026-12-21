@@ -87,7 +87,7 @@ export default function App() {
   }
 
   return (
-    <div className="grid h-screen grid-cols-[240px_1fr_330px] grid-rows-[44px_1fr]">
+    <div className="grid h-screen grid-cols-[240px_1fr_330px] grid-rows-[44px_minmax(0,1fr)]">
       <header className="col-span-full flex items-center gap-[18px] border-b border-[var(--line)] bg-[rgba(7,10,16,.85)] px-4">
         <div className="flex items-center gap-2.5 text-xs font-bold tracking-[.14em]">
           <div className="size-[22px] rounded-md bg-[conic-gradient(from_200deg,var(--cyan),var(--violet),var(--cyan))] shadow-[0_0_14px_rgba(34,211,238,.5)]" />
