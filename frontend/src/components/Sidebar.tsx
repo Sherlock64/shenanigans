@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { type Channel, dmLabel } from '@/api'
 import { Avatar } from './Avatar'
@@ -10,19 +10,32 @@ type Props = {
   onSelect: (name: string) => void
   onNewChannel: () => void
   onNewDm: () => void
+  onRemoveChannel: (name: string) => void
 }
 
-export function Sidebar({ channels, active, me, onSelect, onNewChannel, onNewDm }: Props) {
+export function Sidebar({ channels, active, me, onSelect, onNewChannel, onNewDm, onRemoveChannel }: Props) {
   const rooms = channels.filter((c) => c.kind === 'channel')
   const dms = channels.filter((c) => c.kind === 'dm')
   return (
     <aside className="overflow-y-auto border-r border-[var(--line)] bg-[rgba(12,17,27,.7)] px-2.5 py-3.5">
       <Section title="Channels" onAdd={onNewChannel} addLabel="Create a channel" />
       {rooms.map((c) => (
-        <Item key={c.name} c={c} active={active === c.name} onSelect={onSelect}>
-          <span className="w-3 text-center text-[var(--faint)]">#</span>
-          {c.name}
-        </Item>
+        <div key={c.name} className="flex items-center gap-1">
+          <Item c={c} active={active === c.name} onSelect={onSelect}>
+            <span className="w-3 text-center text-[var(--faint)]">#</span>
+            <span className="min-w-0 break-words">{c.name}</span>
+          </Item>
+          {c.name !== 'general' && (
+            <button
+              onClick={() => onRemoveChannel(c.name)}
+              title="Remove channel"
+              aria-label={`Remove channel ${c.name}`}
+              className="rounded-md p-1 text-[var(--dim)] hover:text-[var(--red)]"
+            >
+              <X className="size-4" />
+            </button>
+          )}
+        </div>
       ))}
       <Section title="Direct messages" onAdd={onNewDm} addLabel="Start a DM" />
       {dms.length === 0 && <p className="px-2 text-xs text-[var(--faint)]">No DMs yet</p>}
@@ -71,7 +84,7 @@ function Item({
     <button
       onClick={() => onSelect(c.name)}
       className={cn(
-        'mb-px flex w-full items-center gap-2 rounded-md px-2 py-[5px] text-left text-[13px] text-[var(--dim)] hover:bg-white/[.03]',
+        'mb-px flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-[5px] text-left text-[13px] text-[var(--dim)] hover:bg-white/[.03]',
         unread && 'font-semibold text-[var(--text)]',
         active &&
           'bg-[linear-gradient(90deg,rgba(34,211,238,.14),rgba(34,211,238,.02))] text-white shadow-[inset_2px_0_0_var(--cyan)]',

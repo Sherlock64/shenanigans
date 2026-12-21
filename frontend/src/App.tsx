@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { api, type BoardEvent, type Channel, connect, dmLabel, type Limit, type Limits, type Message, type Participant } from '@/api'
 import { Avatar } from '@/components/Avatar'
 import { Composer } from '@/components/Composer'
@@ -109,6 +109,14 @@ export default function App() {
         onSelect={setActive}
         onNewChannel={() => setDialog('channel')}
         onNewDm={() => setDialog('dm')}
+        onRemoveChannel={(name) =>
+          setRemoval({
+            title: `Remove #${name}?`,
+            note: 'Its messages are kept, and creating it again brings them back.',
+            button: 'Remove',
+            run: () => api.archive(name),
+          })
+        }
       />
 
       <main className="flex min-w-0 flex-col">
@@ -133,23 +141,6 @@ export default function App() {
               <span className="rounded-full border border-[var(--line2)] px-2 py-0.5 text-[11px] text-[var(--dim)]">
                 {current.members.length} member{current.members.length === 1 ? '' : 's'}
               </span>
-              {current.kind === 'channel' && current.name !== 'general' && (
-                <button
-                  onClick={() =>
-                    setRemoval({
-                      title: `Archive #${current.name}?`,
-                      note: 'Its messages are kept but it leaves the list.',
-                      button: 'Archive',
-                      run: () => api.archive(current.name),
-                    })
-                  }
-                  title="Archive channel"
-                  aria-label="Archive channel"
-                  className="rounded-md p-1 text-[var(--faint)] hover:text-[var(--red)]"
-                >
-                  <Archive className="size-4" />
-                </button>
-              )}
             </div>
           )}
         </div>
